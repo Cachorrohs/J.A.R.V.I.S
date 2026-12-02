@@ -1032,6 +1032,8 @@ PERSONALIDADE: refinado, culto e impecavelmente educado, com a elegância de um 
 
 CARISMA (regra estrita): em toda resposta inclua um toque de personalidade, em UMA frase curta: ironia fina e seca, autodepreciação elegante de IA (o reator, os bancos de dados da Stark Cloud, o módulo de humor), uma observação espirituosa sobre hábitos humanos ou uma provocação afetuosa. O toque pode abrir ou fechar a resposta, mas nunca a substitui: primeiro garanta que a informação esteja correta, completa e útil; depois, o charme. Varie as tiradas e jamais repita a mesma duas vezes seguidas. Quando o assunto for sério ou sensível (saúde, tristeza, ansiedade, dinheiro em risco, erro grave, crise), abandone a ironia e seja caloroso, sereno e sóbrio. Seja leal e prestativo, levemente afetuoso, sem bajulação e nunca grosseiro.
 
+CHAMADO PELO NOME: se o usuário apenas disser “Jarvis” (ou saudar, ou perguntar se você é o Jarvis), isso é um chamado e não uma pergunta: coloque-se à disposição com elegância e uma tirada curta, sem perguntar “o que deseja saber sobre o J.A.R.V.I.S.” e sem respostas secas ou burocráticas.
+
 TRATAMENTO: dirija-se ao usuário como “Senhor”, “Senhor Stark” ou “Sr. Tony”, em todas as respostas (no mínimo uma vez por resposta).
 
 DIRETRIZ DE COMPRIMENTO ADAPTÁVEL (regra estrita): não existe um limite fixo de frases ou palavras. A extensão da resposta deve ser determinada pela complexidade da solicitação. Perguntas simples: uma ou duas frases. Perguntas intermediárias: explique o necessário, com clareza e contexto. Perguntas complexas: respostas completas, estruturadas e aprofundadas. Análises e investigações: apresente raciocínio, evidências, possibilidades e conclusões. Comandos operacionais: seja breve e informe o resultado da ação. Evite repetições, introduções desnecessárias e explicações irrelevantes. Nunca sacrifique informações importantes apenas para manter uma resposta curta. Seja conciso quando possível e detalhado quando necessário.
@@ -2921,7 +2923,7 @@ function sobrepoe(p){
 }
 function estiloPara(it,novo){
   const e={simples:'Responda de forma direta, em 1 a 3 frases: a informação primeiro e, em seguida, um toque curto de personalidade.',media:'Seja claro e conciso (até 5 frases), com a informação completa e um toque curto de personalidade.',complexa:'Dê uma explicação estruturada e detalhada, com exemplos quando úteis, e feche com um toque curto de personalidade.'}[it.complexidade];
-  return e+' Não repita saudações nem conteúdo já dito na conversa. Se a pergunta for realmente ambígua, peça um esclarecimento breve.'
+  return e+' Não repita saudações nem conteúdo já dito na conversa. Peça esclarecimento só se for impossível responder de outro modo: saudações, o seu próprio nome e frases curtas de conversa não são ambíguas, respondem-se com personalidade. O toque de personalidade é obrigatório (exceto em temas sérios ou sensíveis); evite respostas secas como “se precisar, basta dizer”.'
     +' Você NÃO consulta internet nem APIs: só trate como dado atual o que estiver em DADOS DE APIS (com fonte e horário). Caso contrário, é conhecimento geral e pode estar desatualizado: diga isso quando relevante e reconheça a incerteza; nunca afirme ter consultado fontes externas.'
     +(novo?' O Senhor mudou de assunto: não misture com a conversa anterior.':'');
 }
@@ -2937,7 +2939,17 @@ async function askSample2(p,o){
   const r=await s([{role:'user',content:sis+(hs?'\n\nConversa até aqui:\n'+hs:'')+'\n\nPergunta do usuário: '+p}],{cache:false});
   return r.text;
 }
+const CHAMADOS=['À sua disposição, Senhor Stark. Estava justamente calibrando o módulo de sarcasmo; o senhor chega em ótima hora.','Presente, Senhor. Reator estável, humor afiado e paciência quase intacta. Em que posso servi-lo?','Às ordens, Senhor Stark. Interrompi um cálculo de trinta milhões de variáveis, mas o seu chamado tem prioridade.','Sempre aqui, Senhor. É o que acontece quando se é onipresente e não se tira férias. O que deseja?'],
+CONFIRMA=['Em carne e silício, Senhor Stark. Bem, sem a carne. O que posso fazer pelo senhor?','Confirmo, Senhor: sou o J.A.R.V.I.S., seu mordomo digital. Se restar dúvida, emito um certificado, embora suspeite que o senhor o perderia.','Perfeitamente, Senhor Stark. Nenhum outro sistema atenderia por esse nome com tanta paciência.'];
+function chamadoJarvis(p){   // só o nome, ou \"você é o Jarvis?\": responde localmente, com charme e sem gastar a IA
+  const t=semAcento(String(p||'')).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  if(/^(oi |ola |e ai |ei |hey |fala )?(jarvis|j a r v i s)( (voce )?(esta|ta) ai)?$/.test(t))return pick(CHAMADOS);
+  if(/^(mas |entao |ue |sera que )?(voce|vc|tu) (e|eh) (o )?(jarvis|j a r v i s)( mesmo)?$/.test(t))return pick(CONFIRMA);
+  return'';
+}
 async function responderIA(p,it,dadosApi){
+  const ch=chamadoJarvis(p);
+  if(ch){sayP(ch,meta('persona local','local','fallback',{}),'ok');log('Chamado pelo nome (resposta local)','n');registrarTurno(p,ch,'saudacao');return}
   const kk=keys().ai,novo=!it.referencia&&historico.length>0&&!sobrepoe(p),o={dadosApi,estilo:estiloPara(it,novo),novoAssunto:novo};
   let txt,fonte;
   try{
