@@ -870,12 +870,12 @@ input,textarea,[contenteditable]{-webkit-user-select:text;user-select:text}
         <div class="sc-seek"><span>VOL</span><input type="range" id="sc-vol" min="0" max="100" step="1" value="70" aria-label="Volume"><span id="sc-vv">70%</span></div>
       </div>
       <div class="sc-box">
-        <div class="sc-loc"><input type="file" id="sc-file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" multiple hidden><input type="file" id="sc-dir" webkitdirectory directory multiple hidden><button id="sc-dirb" title="Escolher uma pasta inteira de músicas">📂 Pasta</button><button id="sc-add" title="Escolher músicas do aparelho">📁 Arquivos</button><button id="sc-lib" title="Tocar a biblioteca salva">▶ Biblioteca</button><button id="sc-shuf" title="Embaralhar e tocar">🔀</button><button id="sc-fest" aria-pressed="false" title="Protocolo Festa: batidas e cores sincronizadas com a música">🎉 Festa</button><button id="sc-lclr" title="Apagar a biblioteca salva">🗑</button><span class="sc-n" id="sc-ln">Biblioteca local: vazia.</span></div>
+        <div class="sc-loc"><input type="file" id="sc-file" accept="audio/*,.mp3,.m4a,.aac,.ogg,.opus,.wav,.flac" multiple hidden><input type="file" id="sc-dir" webkitdirectory directory multiple hidden><button id="sc-dirb" title="Escolher uma pasta inteira de músicas">📂 Pasta</button><button id="sc-add" title="Escolher músicas do aparelho">📁 Arquivos</button><button id="sc-lib" title="Tocar a biblioteca salva">▶ Biblioteca</button><button id="sc-shuf" title="Embaralhar e tocar">🔀</button><button id="sc-fest" aria-pressed="false" title="Protocolo Festa: batidas e cores sincronizadas com a música">🎉 Festa</button><button id="sc-lclr" title="Apagar a biblioteca salva">🗑</button><button id="sc-slim" title="Remover as cópias antigas das músicas e liberar espaço" hidden>🧹</button><span class="sc-n" id="sc-ln">Biblioteca local: vazia.</span></div>
         <div class="sc-msg" id="sc-msg" role="status" aria-live="polite"></div>
         <div class="sc-list" id="sc-list"><p class="empty">Nenhuma música carregada.</p></div>
       </div>
     </div>
-    <div class="mu rate">Músicas do seu aparelho (📂 pasta ou 📁 arquivos): ficam salvas neste navegador e tocam offline.</div>
+    <div class="mu rate">Músicas do seu aparelho: o Jarvis não copia os arquivos. Ao abrir, escolha a pasta em 📂 para reconectar (títulos e capas ficam salvos).</div>
   </section>
 
   <section class="pn wide">
@@ -1951,7 +1951,7 @@ function scFadeOut(ms){   // baseado em relógio (continua correto mesmo com a a
 /* --- fila automática do modo foco: biblioteca embaralhada --- */
 async function scAuto(){
   const n=await scLoadLib({shuffle:true});
-  if(!n){scMsg('Sincronia de foco: a biblioteca está vazia. Adicione músicas em “📂 Pasta”.');log('Fila de foco vazia (biblioteca local)','w');return}
+  if(!n){scMsg('Sincronia de foco: nenhuma música conectada. Toque em “📂 Pasta” no Sonic Center.');log('Fila de foco sem músicas conectadas','w');return}
   if(pRun&&pPh==='f')scPlay(0);   // só toca se o foco ainda estiver em andamento
 }
 
@@ -2012,8 +2012,10 @@ try{if('mediaSession' in navigator){const ms=navigator.mediaSession;
 scRefresh();scShow();scUI();
 log('Sistema de áudio inicializado (músicas do aparelho)','n');
 
-/* ===== MÚSICAS DO APARELHO: arquivos escolhidos pelo usuário, guardados no IndexedDB (banco jarvis_music) =====
-   Entram na mesma fila (scQ) e no mesmo <audio>, então tudo do Sonic Center funciona igual. Não vão para o backup JSON. */
+/* ===== MÚSICAS DO APARELHO: SEM CÓPIA =====
+   O IndexedDB (banco jarvis_music, loja 'm') guarda só título, artista e capa (poucos MB). Os arquivos de áudio ficam onde estão:
+   ao abrir o Jarvis, o usuário escolhe a pasta de novo (📂) e as faixas são reconectadas pelo id nome|tamanho|data, sem reler tags.
+   A loja 't' (cópias de versões antigas) ainda toca enquanto existir; o botão 🧹 remove essas cópias. Nada disso vai para o backup JSON. */
 const LDB={p:null,
   open(){return this.p||(this.p=new Promise((ok,no)=>{if(!window.indexedDB)return no(new Error('sem IndexedDB'));const r=indexedDB.open('jarvis_music',2);
     r.onupgradeneeded=()=>{const d=r.result;['t','m'].forEach(n=>{if(!d.objectStoreNames.contains(n))d.createObjectStore(n,{keyPath:'id'})})};
@@ -2135,53 +2137,65 @@ async function scMeta(blob,base){   // nunca falha: sem tags, devolve o nome do 
   return{id:base.id,name:(t&&t.title)||base.name,artist:(t&&t.artist)||base.artist,cover:cv||null,v:2};
 }
 
-async function scLoadLib(opt){   // monta a fila com a biblioteca; opt.play toca, opt.shuffle embaralha
+const scMem=new Map();   // id -> File escolhido nesta sessão: só a referência ao arquivo original, sem cópia
+async function scLoadLib(opt){   // monta a fila com as faixas conectadas; opt.play toca, opt.shuffle embaralha
   opt=opt||{};
   try{
-    const rows=await LDB.all('t');
-    if(!rows.length){scLMsg('Biblioteca local: vazia.');scMsg('Nenhuma música salva ainda. Toque em “📂 Pasta”.');return 0}
-    const mm=new Map((await LDB.all('m')).map(m=>[m.id,m]));
+    const [mrows,lrows]=await Promise.all([LDB.all('m'),LDB.all('t')]);
+    const by=new Map();
+    lrows.forEach(r=>by.set(r.id,{id:r.id,name:r.name,artist:r.artist,t:r.t||0,src:r.blob,cover:null}));   // cópias antigas (se ainda existirem)
+    mrows.forEach(m=>{const o=by.get(m.id)||{id:m.id,t:0,src:null};o.name=m.name||o.name;o.artist=m.artist||o.artist;o.cover=m.cover||null;if(m.t!=null)o.t=m.t;by.set(m.id,o)});
+    by.forEach((o,id)=>{const f=scMem.get(id);if(f)o.src=f});   // arquivo da sessão tem prioridade
+    const tudo=[...by.values()],rows=tudo.filter(o=>o.src);
+    $('#sc-slim').hidden=!lrows.length;
+    if(!tudo.length){scLMsg('Biblioteca local: vazia.');scMsg('Nenhuma música ainda. Toque em “📂 Pasta”.');return 0}
+    if(!rows.length){
+      scLMsg('Biblioteca local: '+tudo.length+' faixa'+(tudo.length>1?'s':'')+' conhecida'+(tudo.length>1?'s':'')+', nenhuma conectada.');
+      scMsg('Toque em “📂 Pasta” e escolha a pasta de músicas para reconectar. Títulos e capas já estão salvos, então é rápido.');return 0;
+    }
     scUrls.forEach(u=>{try{URL.revokeObjectURL(u)}catch(e){}});scUrls=[];
     rows.sort((a,b)=>(a.t||0)-(b.t||0)||String(a.name).localeCompare(String(b.name)));
     if(opt.shuffle)for(let i=rows.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[rows[i],rows[j]]=[rows[j],rows[i]]}
     const q=rows.map(r=>{
-      const m=mm.get(r.id)||{},u=URL.createObjectURL(r.blob);scUrls.push(u);let im='';
-      if(m.cover){im=URL.createObjectURL(m.cover);scUrls.push(im)}
-      return{id:'L'+r.id,name:m.name||r.name,artist_name:m.artist||r.artist,audio:u,image:im,local:true};
+      const u=URL.createObjectURL(r.src);scUrls.push(u);let im='';
+      if(r.cover){im=URL.createObjectURL(r.cover);scUrls.push(im)}
+      return{id:'L'+r.id,name:r.name||'Faixa sem nome',artist_name:r.artist||'No aparelho',audio:u,image:im,local:true};
     });
     scQ=q;scI=-1;scRender();scMsg('');
-    scLMsg('Biblioteca local: '+q.length+' faixa'+(q.length>1?'s':'')+'.');
+    scLMsg('Biblioteca local: '+(rows.length<tudo.length?rows.length+' de '+tudo.length+' conectadas.':q.length+' faixa'+(q.length>1?'s':'')+'.'));
     if(opt.play)scPlay(0);
     log('Biblioteca local carregada: '+q.length+' faixas','n');
     return q.length;
   }catch(e){scLMsg('Biblioteca local indisponível neste navegador.');scMsg('Não consegui acessar o armazenamento local de músicas.');return 0}
 }
-async function scAddFiles(list){
+async function scAddFiles(list){   // conecta os arquivos escolhidos (sem copiar) e grava só título/artista/capa dos que ainda não conhecemos
   const all=[...list],fs=all.filter(scAudioOk);
   if(!fs.length){scMsg('Nenhum arquivo de áudio reconhecido.');return}
-  if(scBusy){scMsg('Aguarde: ainda estou importando.');return}
-  scBusy=true;let wl=null;
+  if(scBusy){scMsg('Aguarde: ainda estou processando.');return}
+  scBusy=true;let wl=null,n=0,falhou=false;
   try{
-    try{if(navigator.wakeLock)wl=await navigator.wakeLock.request('screen')}catch(e){}   // tela acesa durante a importação
+    try{if(navigator.wakeLock)wl=await navigator.wakeLock.request('screen')}catch(e){}   // tela acesa durante a leitura
     const idOf=f=>f.name+'|'+f.size+'|'+(f.lastModified||0);
-    let have=new Set();try{have=new Set(await LDB.keys('t'))}catch(e){}
+    fs.forEach(f=>scMem.set(idOf(f),f));   // só a referência ao arquivo original
+    let have=new Set();try{have=new Set(await LDB.keys('m'))}catch(e){}
     const rel=f=>f.webkitRelativePath||f.name;
     const novos=fs.filter(f=>!have.has(idOf(f))).sort((a,b)=>rel(a).localeCompare(rel(b),'pt',{numeric:true}));
-    if(!novos.length){scMsg('Essas músicas já estavam na biblioteca.');await scLoadLib({play:!aud.getAttribute('src')||aud.paused});return}
-    const imgs=new Map(),tc=new Map(),dirOf=f=>(f.webkitRelativePath||'').replace(/\/[^/]*$/,'');
-    all.forEach(f=>{if(f.webkitRelativePath&&/(^|\/)(cover|folder|front|album|capa)\.(jpe?g|png|webp)$/i.test(f.webkitRelativePath))imgs.set(dirOf(f),f)});
-    const dirThumb=d=>{if(!imgs.has(d))return null;if(!tc.has(d))tc.set(d,scThumb(imgs.get(d)));return tc.get(d)};
-    const T0=Date.now(),L=16;let n=0,quota=false;
-    for(let i=0;i<novos.length;i+=L){
-      const ch=novos.slice(i,i+L);
-      const ms=await Promise.all(ch.map(f=>{const x=scLInfo(f.name,f.webkitRelativePath);return scMeta(f,{id:idOf(f),name:x.name,artist:x.artist,cp:dirThumb(dirOf(f))})}));
-      const ts=ch.map((f,k)=>{const x=scLInfo(f.name,f.webkitRelativePath);return{id:idOf(f),blob:f,t:T0+i+k,name:x.name,artist:x.artist}});
-      try{await LDB.putBoth(ts,ms);n+=ts.length}catch(e){quota=true;break}
-      scMsg('Importando '+Math.min(i+L,novos.length)+' de '+novos.length+'…');
-      await scWait(0);
+    if(novos.length){
+      const imgs=new Map(),tc=new Map(),dirOf=f=>(f.webkitRelativePath||'').replace(/\/[^/]*$/,'');
+      all.forEach(f=>{if(f.webkitRelativePath&&/(^|\/)(cover|folder|front|album|capa)\.(jpe?g|png|webp)$/i.test(f.webkitRelativePath))imgs.set(dirOf(f),f)});
+      const dirThumb=d=>{if(!imgs.has(d))return null;if(!tc.has(d))tc.set(d,scThumb(imgs.get(d)));return tc.get(d)};
+      const T0=Date.now(),L=16;
+      for(let i=0;i<novos.length;i+=L){
+        const ch=novos.slice(i,i+L);
+        const ms=await Promise.all(ch.map(f=>{const x=scLInfo(f.name,f.webkitRelativePath);return scMeta(f,{id:idOf(f),name:x.name,artist:x.artist,cp:dirThumb(dirOf(f))})}));
+        ms.forEach((m,k)=>{m.t=T0+i+k});
+        try{await LDB.putMeta(ms);n+=ms.length}catch(e){falhou=true}
+        scMsg('Lendo títulos e capas: '+Math.min(i+L,novos.length)+' de '+novos.length+'…');
+        await scWait(0);
+      }
     }
-    if(n)await scLoadLib({play:!aud.getAttribute('src')||aud.paused});
-    scMsg(quota?'Salvei '+n+' de '+novos.length+'. O armazenamento do aparelho pode estar cheio.':'');
+    await scLoadLib({play:!aud.getAttribute('src')||aud.paused});
+    scMsg(falhou?'Conectei '+fs.length+' músicas, mas não consegui salvar títulos e capas. Elas tocam só nesta sessão.':'Conectei '+fs.length+' música'+(fs.length>1?'s':'')+(n?' ('+n+' nova'+(n>1?'s':'')+').':'.'));
   }finally{scBusy=false;try{wl&&wl.release()}catch(e){}}
 }
 let scUp=false;
@@ -2190,7 +2204,8 @@ async function scUpgrade(){   // músicas já salvas sem capa/título: lê das c
   try{
     const have=new Set(await LDB.keys('m')),rows=(await LDB.all('t')).filter(r=>!have.has(r.id));
     for(let i=0;i<rows.length;i+=16){
-      const ms=await Promise.all(rows.slice(i,i+16).map(r=>scMeta(r.blob,{id:r.id,name:r.name,artist:r.artist})));
+      const sl=rows.slice(i,i+16),ms=await Promise.all(sl.map(r=>scMeta(r.blob,{id:r.id,name:r.name,artist:r.artist})));
+      ms.forEach((m,k)=>{m.t=sl[k].t||0});
       await LDB.putMeta(ms);
       const mp=new Map(scQ.map(x=>[x.id,x]));
       ms.forEach(m=>{const it=mp.get('L'+m.id);if(!it)return;it.name=m.name;it.artist_name=m.artist;if(m.cover){it.image=URL.createObjectURL(m.cover);scUrls.push(it.image)}});
@@ -2209,12 +2224,31 @@ $('#sc-shuf').onclick=()=>scLoadLib({play:true,shuffle:true});
 $('#sc-lclr').onclick=async()=>{
   if(!confirm('Apagar todas as músicas salvas no Jarvis? Os arquivos originais do aparelho não são afetados.'))return;
   try{await LDB.clear()}catch(e){}
+  scMem.clear();$('#sc-slim').hidden=true;
   if(scCur&&scCur.local){aud.pause();aud.removeAttribute('src');aud.load();scCur=null;scQ=[];scI=-1;scRender();scShow();scUI()}
   scUrls.forEach(u=>{try{URL.revokeObjectURL(u)}catch(e){}});scUrls=[];scLMsg('Biblioteca local: vazia.');log('Biblioteca local apagada','n');
 };
-LDB.all('t').then(r=>{if(r&&r.length){scLMsg('Biblioteca local: '+r.length+' faixa'+(r.length>1?'s':'')+' salva'+(r.length>1?'s':'')+'.');setTimeout(scUpgrade,1500)}}).catch(()=>{});
-C.musicas=C.musica=()=>{say('Carregando a sua biblioteca, Senhor Stark.','ok');scLoadLib({play:true}).then(n=>{if(!n)say('A biblioteca está vazia. Use “📂 Pasta” no Sonic Center.','e')})};
-C.embaralhar=()=>{scLoadLib({play:true,shuffle:true}).then(n=>{say(n?'Modo aleatório, Senhor Stark.':'A biblioteca está vazia.',n?'ok':'e')})};
+$('#sc-slim').onclick=async()=>{   // remove as cópias antigas (loja 't'), depois de garantir que título/capa já estão salvos
+  if(!confirm('Remover as cópias das músicas guardadas no Jarvis e liberar espaço? Os arquivos originais não são afetados. Depois, ao abrir o Jarvis, escolha a pasta em “📂 Pasta” para tocar (títulos e capas continuam salvos).'))return;
+  try{
+    scMsg('Conferindo títulos e capas antes de liberar o espaço…');
+    while(scUp)await scWait(200);
+    await scUpgrade();
+    const [mk,lk]=await Promise.all([LDB.keys('m'),LDB.keys('t')]),ms=new Set(mk);
+    if(lk.some(k=>!ms.has(k))){scMsg('Ainda há faixas sem título/capa lidos. Tente de novo em instantes.');return}
+    await LDB.run('t','readwrite',tx=>tx.objectStore('t').clear());
+    $('#sc-slim').hidden=true;scMsg('Cópias removidas. Escolha a pasta em “📂 Pasta” para reconectar as músicas.');log('Cópias antigas das músicas removidas','n');
+    await scLoadLib();
+  }catch(e){scMsg('Não consegui liberar o espaço agora.')}
+};
+(async()=>{try{
+  const [mk,lk]=await Promise.all([LDB.keys('m'),LDB.keys('t')]),ms=new Set(mk),total=new Set([...mk,...lk]).size;
+  $('#sc-slim').hidden=!lk.length;
+  if(total)scLMsg('Biblioteca local: '+total+' faixa'+(total>1?'s':'')+(lk.length?' salvas (com cópia).':' conhecidas. Toque em “📂 Pasta” para reconectar.'));
+  if(lk.some(k=>!ms.has(k)))setTimeout(scUpgrade,1500);
+}catch(e){}})();
+C.musicas=C.musica=()=>{say('Carregando a sua biblioteca, Senhor Stark.','ok');scLoadLib({play:true}).then(n=>{if(!n)say('Nenhuma música conectada. Use “📂 Pasta” no Sonic Center.','e')})};
+C.embaralhar=()=>{scLoadLib({play:true,shuffle:true}).then(n=>{say(n?'Modo aleatório, Senhor Stark.':'Nenhuma música conectada. Use “📂 Pasta” no Sonic Center.',n?'ok':'e')})};
 
 /* ===== PROTOCOLO FESTA: batidas e cores sincronizadas com a música =====
    Um AnalyserNode lê o mesmo <audio> do Sonic Center (blob local, sem bloqueio de CORS). Batida = pico de graves (40–160 Hz)
